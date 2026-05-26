@@ -1,0 +1,125 @@
+version: '3.9'
+services:
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: judge_user
+      POSTGRES_PASSWORD: judge_pass
+      POSTGRES_DB: judge_platform
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    networks:
+      - judge-net
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "" , "--appendonly", "no"]
+    networks:
+      - judge-net
+
+  rabbitmq:
+    image: rabbitmq:3-management
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    ports:
+      - 15672:15672
+    networks:
+      - judge-net
+
+  api-gateway:
+    build: ./services/api-gateway
+    ports:
+      - 4000:4000
+    depends_on:
+      - auth-service
+      - problem-service
+      - submission-service
+      - contest-service
+      - leaderboard-service
+      - ws-gateway
+    networks:
+      - judge-net
+
+  auth-service:
+    build: ./services/auth-service
+    environment:
+      - DATABASE_URL=postgres://judge_user:judge_pass@postgres:5432/judge_platform
+    networks:
+      - judge-net
+
+  problem-service:
+    build: ./services/problem-service
+    environment:
+      - DATABASE_URL=postgres://judge_user:judge_pass@postgres:5432/judge_platform
+    networks:
+      - judge-net
+
+  submission-service:
+    build: ./services/submission-service
+    depends_on:
+      - rabbitmq
+      - auth-service
+      - problem-service
+      - postgres
+    environment:
+      - DATABASE_URL=postgres://judge_user:judge_pass@postgres:5432/judge_platform
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+    networks:
+      - judge-net
+
+  judge-service:
+    build: ./services/judge-service
+    depends_on:
+      - rabbitmq
+      - postgres
+    environment:
+      - DATABASE_URL=postgres://judge_user:judge_pass@postgres:5432/judge_platform
+      - RABBITMQ_URL=amqp://guest:guest@rabbitmq:5672
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    networks:
+      - judge-net
+
+  ws-gateway:
+    build: ./services/ws-gateway
+    ports:
+      - 5000:5000
+    depends_on:
+      - api-gateway
+      - redis
+    networks:
+      - judge-net
+
+  notification-service:
+    build: ./services/notification-service
+    depends_on:
+      - redis
+      - auth-service
+    networks:
+      - judge-net
+
+  analytics-service:
+    build: ./services/analytics-service
+    depends_on:
+      - redis
+      - postgres
+    networks:
+      - judge-net
+
+  frontend:
+    build: ./frontend
+    ports:
+      - 3000:3000
+    depends_on:
+      - api-gateway
+      - ws-gateway
+    networks:
+      - judge-net
+
+volumes:
+  postgres-data:
+
+networks:
+  judge-net:
+    driver: bridge
